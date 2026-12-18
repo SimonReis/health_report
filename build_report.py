@@ -1,7 +1,7 @@
 """Health Report: liest die Notion-Datenbanken und baut eine HTML-Seite mit Diagrammen.
 
 Aufruf:
-    NOTION_TOKEN=secret_xxx python build_report.py            # echte Daten
+    NOTION_TOKEN=ntn_xxx INTERVALS_API_KEY=xxx python build_report.py   # echte Daten
     python build_report.py --sample sample_data.json          # Testdaten
 
 Ergebnis: site/<REPORT_PATH>/index.html (geheime Adresse aus dem GitHub-Secret REPORT_PATH)
@@ -21,12 +21,15 @@ from zoneinfo import ZoneInfo
 import plotly.graph_objects as go
 from plotly.subplots import make_subplots
 
+import running
+
 # --- Notion-Datenbanken (Data-Source-IDs aus deinem Health Dashboard) -----------------
 DATA_SOURCES = {
     "ok": "43542fe5-156b-8148-ad15-000bb39b04b9",       # Gym-Log OK
     "uk": "43542fe5-156b-81a1-a201-000b6f3ee5ba",       # Gym-Log UK
     "gewicht": "43a42fe5-156b-81df-bf3c-000b3c65d87c",  # Gewicht
     "plan": "43542fe5-156b-81a0-babc-000bba8e00e3",     # Trainingsplan
+    "lauflog": "43a42fe5-156b-81c5-9c47-000b7d3ae397",  # Lauf-Log (wird aus Garmin befüllt)
 }
 NOTION_VERSION = "2025-09-03"
 
@@ -309,11 +312,16 @@ def kpi(label, value, sub=""):
             f'<div class="kv">{html.escape(value)}</div><div class="ks">{html.escape(sub)}</div></div>')
 
 
-def build_html(data) -> str:
+def build_html(data, icu=None) -> str:
     ok = parse_gym(data["ok"])
     uk = parse_gym(data["uk"])
     weight = parse_weight(data["gewicht"])
-    runs = parse_runs(data["plan"])
+    if icu is not None:   # echte Läufe aus Garmin
+        runs = [(r["date"], r["sec"] / 3600) for r in running.parse_runs(icu) if r["date"] >= running.PLAN_START]
+        run_note = f"davon {len(runs)} Läufe (Garmin)"
+    else:
+        runs = parse_runs(data["plan"])
+        run_note = f"davon {len(runs)} Läufe (im Trainingsplan abgehakt)"
 
     hours = sum(s["dauer"] for s in ok + uk) + sum(h for _, h in runs)
     if weight:
@@ -325,7 +333,7 @@ def build_html(data) -> str:
     kpis = "".join([
         kpi("Trainings OK", str(len(ok)), f"{de(sum(s['dauer'] for s in ok))} h"),
         kpi("Trainings UK", str(len(uk)), f"{de(sum(s['dauer'] for s in uk))} h"),
-        kpi("Training gesamt", f"{de(hours)} h", f"davon {len(runs)} Läufe (im Trainingsplan abgehakt)"),
+        kpi("Training gesamt", f"{de(hours)} h", run_note),
         kpi("Gewicht", w_val, w_sub),
     ])
 
@@ -338,14 +346,26 @@ def build_html(data) -> str:
         ("UK: Durchschnittsgewicht pro Satz je Übung", exercise_figures(uk, C_UK), "grid3"),
         ("Gewicht", [weight_figure(weight)], ""),
     ]
+    run_kpis, run_sections = running.build_section(icu, data["plan"], base_layout, empty, fit_dates, de, kpi)
     cfg = {"displayModeBar": False, "responsive": True}
+
+    def render(items):
+        if isinstance(items, str):
+            return items
+        out = ""
+        for f in items:
+            out += f if isinstance(f, str) else (
+                f'<div class="card">{f.to_html(full_html=False, include_plotlyjs=False, config=cfg)}</div>')
+        return out or '<div class="card" style="padding:16px;color:#999">Noch keine Daten</div>'
+
     body = ""
     for title, figs, cls in sections:
-        charts = "".join(f'<div class="card">{f.to_html(full_html=False, include_plotlyjs=False, config=cfg)}</div>'
-                         for f in figs)
-        if not figs:
-            charts = '<div class="card" style="padding:16px;color:#999">Noch keine Daten</div>'
-        body += f'<section><h2>{html.escape(title)}</h2><div class="{cls}">{charts}</div></section>'
+        body += f'<section><h2>{html.escape(title)}</h2><div class="{cls}">{render(figs)}</div></section>'
+    body += '<h1 class="part">Laufanalyse</h1>'
+    if run_kpis:
+        body += f'<div class="kpis">{run_kpis}</div>'
+    for title, figs, cls in run_sections:
+        body += f'<section><h2>{html.escape(title)}</h2><div class="{cls}">{render(figs)}</div></section>'
 
     stand = dt.datetime.now(TZ).strftime("%d.%m.%Y, %H:%M Uhr")
     return f"""<!DOCTYPE html>
@@ -382,10 +402,19 @@ def build_html(data) -> str:
  .grid2 .card {{ margin-bottom:0; }}
  .grid3 {{ display:grid; grid-template-columns:repeat(auto-fill,minmax(320px,1fr)); gap:12px; }}
  .grid3 .card {{ margin-bottom:0; }}
- @media (max-width:760px) {{ .grid2 {{ grid-template-columns:1fr; }} }}
+ .grid2eq {{ display:grid; grid-template-columns:1fr 1fr; gap:12px; }}
+ .grid2eq .card {{ margin-bottom:0; }}
+ h1.part {{ margin:44px 0 12px; padding-top:20px; border-top:2px solid #e4e4e0; }}
+ .tablecard {{ padding:12px 14px; overflow-x:auto; }} .tt {{ font-size:15px; margin-bottom:8px; }}
+ table.runs {{ border-collapse:collapse; width:100%; font-size:13px; white-space:nowrap; }}
+ table.runs th {{ text-align:right; color:#777; font-weight:500; padding:6px 8px; border-bottom:1px solid #eee; }}
+ table.runs td {{ text-align:right; padding:6px 8px; border-bottom:1px solid #f3f3f3; font-variant-numeric:tabular-nums; }}
+ table.runs th:nth-child(-n+2), table.runs td:nth-child(-n+2) {{ text-align:left; }}
+ table.runs td.name a {{ color:#2b2b2b; text-decoration:none; }}
+ @media (max-width:760px) {{ .grid2, .grid2eq {{ grid-template-columns:1fr; }} }}
 </style></head>
 <body><main>
-<div class="top"><h1>Health Report</h1><button class="reload" onclick="frisch()">↻ Aktualisieren</button></div><div class="stand">Stand: {stand} · aktualisiert sich täglich um 3 Uhr aus Notion</div>
+<div class="top"><h1>Health Report</h1><button class="reload" onclick="frisch()">↻ Aktualisieren</button></div><div class="stand">Stand: {stand} · aktualisiert sich täglich um 3 Uhr aus Notion und Garmin</div>
 <div class="kpis">{kpis}</div>
 {body}
 </main></body></html>"""
@@ -398,11 +427,22 @@ def main():
     a = ap.parse_args()
     if a.sample:
         data = json.loads(Path(a.sample).read_text(encoding="utf-8"))
+        icu = data.pop("intervals", None)
     else:
         token = os.environ.get("NOTION_TOKEN")
         if not token:
             sys.exit("NOTION_TOKEN fehlt.")
         data = fetch_notion(token)
+        icu = None
+        icu_key = os.environ.get("INTERVALS_API_KEY")
+        if icu_key:
+            icu = running.fetch_intervals(icu_key, running.PLAN_START - dt.timedelta(days=42))
+            if icu is not None:
+                runs = running.parse_runs(icu)
+                plan = running.parse_plan(data["plan"])
+                running.sync_notion(token, NOTION_VERSION, runs, plan, data.get("lauflog", []))
+        else:
+            print("Hinweis: INTERVALS_API_KEY fehlt, der Lauf-Teil bleibt leer.")
 
     if a.out:
         out = Path(a.out)
@@ -421,7 +461,7 @@ def main():
         out = site / secret / "index.html"
 
     out.parent.mkdir(parents=True, exist_ok=True)
-    out.write_text(build_html(data), encoding="utf-8")
+    out.write_text(build_html(data, icu), encoding="utf-8")
     print(f"Fertig: {sum(len(v) for v in data.values())} Notion-Einträge verarbeitet.")
 
 
