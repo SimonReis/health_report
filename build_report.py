@@ -358,14 +358,37 @@ def build_html(data, icu=None) -> str:
                 f'<div class="card">{f.to_html(full_html=False, include_plotlyjs=False, config=cfg)}</div>')
         return out or '<div class="card" style="padding:16px;color:#999">Noch keine Daten</div>'
 
-    body = ""
+    # Abschnitte mit Sprungmarken: (Anker, Menüname, Titel, Inhalt, CSS)
+    nav_names = {"Gesamttraining": "Gesamt", "Oberkörper (OK)": "OK", "Unterkörper (UK)": "UK", "Gewicht": "Gewicht",
+                 "Laufen: Umfang & Trainingsfortschritt": "Umfang",
+                 "Laufen: Fitness & Belastung": "Fitness",
+                 "Laufen: Wettkampf-Prognose & letzte Läufe": "Prognose & Läufe"}
+
+    def anchor(title):
+        return "s-" + re.sub(r"[^a-z0-9]+", "-", title.lower()).strip("-")
+
+    def section(title, figs, cls):
+        a = anchor(title)
+        return (f'<section id="{a}"><div class="sh"><h2>{html.escape(title)}</h2>'
+                f'<a class="up" href="#top">↑ nach oben</a></div><div class="{cls}">{render(figs)}</div></section>')
+
+    gym_nav = [(anchor(t), nav_names[t]) for t, _, _ in sections if t in nav_names]
+    run_nav = [(anchor(t), nav_names.get(t, t)) for t, _, _ in run_sections]
+
+    body = '<div class="part" id="p-kraft"><span>Kraft & Körper</span></div>'
     for title, figs, cls in sections:
-        body += f'<section><h2>{html.escape(title)}</h2><div class="{cls}">{render(figs)}</div></section>'
-    body += '<h1 class="part">Laufanalyse</h1>'
+        body += section(title, figs, cls)
+    body += '<div class="part" id="p-lauf"><span>Laufanalyse</span><a class="up" href="#top">↑ nach oben</a></div>'
     if run_kpis:
         body += f'<div class="kpis">{run_kpis}</div>'
     for title, figs, cls in run_sections:
-        body += f'<section><h2>{html.escape(title)}</h2><div class="{cls}">{render(figs)}</div></section>'
+        body += section(title, figs, cls)
+
+    def links(items):
+        return "".join(f'<a href="#{a}">{html.escape(n)}</a>' for a, n in items)
+
+    menu = (f'<nav id="menu"><div class="navrow"><a class="grp" href="#p-kraft">🏋️ Kraft</a>{links(gym_nav)}</div>'
+            f'<div class="navrow"><a class="grp" href="#p-lauf">🏃 Laufen</a>{links(run_nav)}</div></nav>')
 
     stand = dt.datetime.now(TZ).strftime("%d.%m.%Y, %H:%M Uhr")
     return f"""<!DOCTYPE html>
@@ -404,19 +427,41 @@ def build_html(data, icu=None) -> str:
  .grid3 .card {{ margin-bottom:0; }}
  .grid2eq {{ display:grid; grid-template-columns:1fr 1fr; gap:12px; }}
  .grid2eq .card {{ margin-bottom:0; }}
- h1.part {{ margin:44px 0 12px; padding-top:20px; border-top:2px solid #e4e4e0; }}
  .tablecard {{ padding:12px 14px; overflow-x:auto; }} .tt {{ font-size:15px; margin-bottom:8px; }}
  table.runs {{ border-collapse:collapse; width:100%; font-size:13px; white-space:nowrap; }}
  table.runs th {{ text-align:right; color:#777; font-weight:500; padding:6px 8px; border-bottom:1px solid #eee; }}
  table.runs td {{ text-align:right; padding:6px 8px; border-bottom:1px solid #f3f3f3; font-variant-numeric:tabular-nums; }}
  table.runs th:nth-child(-n+2), table.runs td:nth-child(-n+2) {{ text-align:left; }}
  table.runs td.name a {{ color:#2b2b2b; text-decoration:none; }}
+ html {{ scroll-behavior:smooth; }}
+ section, .part, #menu, #top {{ scroll-margin-top:96px; }}
+ nav#menu {{ position:sticky; top:0; z-index:10; background:rgba(247,247,245,0.94); backdrop-filter:blur(8px);
+   -webkit-backdrop-filter:blur(8px); margin:0 -16px 16px; padding:8px 16px; border-bottom:1px solid #e6e6e2; }}
+ .navrow {{ display:flex; gap:6px; overflow-x:auto; padding:3px 0; scrollbar-width:none; }}
+ .navrow::-webkit-scrollbar {{ display:none; }}
+ .navrow a {{ flex:none; font-size:13px; text-decoration:none; color:#2b2b2b; background:white; border:1px solid #e2e2de;
+   border-radius:999px; padding:5px 11px; }}
+ .navrow a.grp {{ font-weight:600; background:#2b2b2b; color:white; border-color:#2b2b2b; }}
+ .navrow a:hover {{ border-color:#999; }}
+ .part {{ display:flex; justify-content:space-between; align-items:baseline; margin:40px 0 14px; padding-top:14px;
+   border-top:3px solid #2b2b2b; }}
+ .part span {{ font-size:21px; font-weight:700; }}
+ .sh {{ display:flex; justify-content:space-between; align-items:baseline; gap:10px;
+   border-bottom:1px solid #e6e6e2; margin:30px 0 12px; padding-bottom:6px; }}
+ .sh h2 {{ margin:0; }}
+ a.up {{ font-size:12px; color:#888; text-decoration:none; white-space:nowrap; }}
+ a.up:hover {{ color:#2b2b2b; }}
+ .totop {{ position:fixed; right:16px; bottom:18px; width:42px; height:42px; border-radius:50%; background:#2b2b2b;
+   color:white; display:flex; align-items:center; justify-content:center; text-decoration:none; font-size:18px;
+   box-shadow:0 2px 8px rgba(0,0,0,0.18); z-index:11; }}
  @media (max-width:760px) {{ .grid2, .grid2eq {{ grid-template-columns:1fr; }} }}
 </style></head>
 <body><main>
-<div class="top"><h1>Health Report</h1><button class="reload" onclick="frisch()">↻ Aktualisieren</button></div><div class="stand">Stand: {stand} · aktualisiert sich täglich um 3 Uhr aus Notion und Garmin</div>
+<div class="top" id="top"><h1>Health Report</h1><button class="reload" onclick="frisch()">↻ Aktualisieren</button></div><div class="stand">Stand: {stand} · aktualisiert sich täglich um 3 Uhr aus Notion und Garmin</div>
+{menu}
 <div class="kpis">{kpis}</div>
 {body}
+<a class="totop" href="#top" aria-label="Nach oben">↑</a>
 </main></body></html>"""
 
 
