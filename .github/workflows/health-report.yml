@@ -1,0 +1,82 @@
+name: Health Report
+
+on:
+  # GitHub rechnet in UTC. 01:05 und 02:05 UTC decken 3 Uhr deutscher Zeit
+  # im Winter (UTC+1) und im Sommer (UTC+2) ab; der Lauf vor 3 Uhr wird übersprungen.
+  schedule:
+    - cron: "5 1 * * *"
+    - cron: "5 2 * * *"
+  workflow_dispatch: {}   # manuell starten: Actions → Health Report → Run workflow
+
+permissions:
+  contents: write   # für den monatlichen Keepalive-Commit
+  pages: write
+  id-token: write
+
+concurrency:
+  group: health-report
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    outputs:
+      run: ${{ steps.gate.outputs.run }}
+    steps:
+      - name: Nur ab 3 Uhr deutscher Zeit
+        id: gate
+        run: |
+          H=$(TZ=Europe/Berlin date +%H)
+          if [ "${{ github.event_name }}" = "schedule" ] && [ "$H" -lt 3 ]; then
+            echo "Es ist $H Uhr in Berlin, der Lauf kommt eine Stunde später."
+            echo "run=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: actions/checkout@v4
+        if: steps.gate.outputs.run == 'true'
+
+      - uses: actions/setup-python@v5
+        if: steps.gate.outputs.run == 'true'
+        with:
+          python-version: "3.12"
+
+      - name: Report bauen
+        if: steps.gate.outputs.run == 'true'
+        env:
+          NOTION_TOKEN: ${{ secrets.NOTION_TOKEN }}
+          REPORT_PATH: ${{ secrets.REPORT_PATH }}
+        run: |
+          pip install -r requirements.txt
+          python build_report.py
+
+      - name: Keepalive (verhindert, dass GitHub den Zeitplan nach 60 Tagen abschaltet)
+        if: steps.gate.outputs.run == 'true' && github.event_name == 'schedule'
+        run: |
+          if [ "$(date +%d)" = "01" ]; then
+            date -u +%Y-%m-%dT%H:%MZ > .keepalive
+            git config user.name "health-report-bot"
+            git config user.email "health-report-bot@users.noreply.github.com"
+            git add .keepalive
+            git commit -m "keepalive" && git push || true
+          fi
+
+      - uses: actions/configure-pages@v5
+        if: steps.gate.outputs.run == 'true'
+
+      - uses: actions/upload-pages-artifact@v3
+        if: steps.gate.outputs.run == 'true'
+        with:
+          path: site
+
+  deploy:
+    needs: build
+    if: needs.build.outputs.run == 'true'
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4
