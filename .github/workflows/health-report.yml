@@ -47,6 +47,7 @@ jobs:
         env:
           NOTION_TOKEN: ${{ secrets.NOTION_TOKEN }}
           REPORT_PATH: ${{ secrets.REPORT_PATH }}
+          INTERVALS_API_KEY: ${{ secrets.INTERVALS_API_KEY }}
         run: |
           pip install -r requirements.txt
           python build_report.py
