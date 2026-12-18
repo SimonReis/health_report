@@ -352,12 +352,26 @@ def build_html(data) -> str:
 <html lang="de"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex, nofollow">
+<meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Health">
 <title>Health Report</title>
+<script>
+ // Frisch laden, ohne Zwischenspeicher (wichtig für die iPhone-Webapp)
+ function frisch() {{ location.replace(location.pathname + "?t=" + Date.now()); }}
+ const geladen = Date.now();
+ document.addEventListener("visibilitychange", () => {{
+   if (document.visibilityState === "visible" && Date.now() - geladen > 5 * 60 * 1000) frisch();
+ }});
+</script>
 <script src="https://cdn.jsdelivr.net/npm/plotly.js-dist-min@2.35.2/plotly.min.js"></script>
 <style>
  body {{ margin:0; background:#f7f7f5; font-family:{FONT}; color:#2b2b2b; }}
  main {{ max-width:1100px; margin:0 auto; padding:20px 16px 40px; }}
- h1 {{ font-size:22px; margin:0 0 4px; }} .stand {{ color:#888; font-size:13px; margin-bottom:16px; }}
+ h1 {{ font-size:22px; margin:0 0 4px; }}
+ .top {{ display:flex; justify-content:space-between; align-items:flex-start; gap:12px; }}
+ .reload {{ border:1px solid #ddd; background:white; border-radius:8px; padding:7px 12px; font:inherit; font-size:14px; color:#2b2b2b; cursor:pointer; }} .stand {{ color:#888; font-size:13px; margin-bottom:16px; }}
  h2 {{ font-size:17px; margin:28px 0 10px; }}
  .kpis {{ display:grid; grid-template-columns:repeat(auto-fit,minmax(180px,1fr)); gap:10px; }}
  .kpi, .card {{ background:white; border:1px solid #ececec; border-radius:10px; }}
@@ -371,7 +385,7 @@ def build_html(data) -> str:
  @media (max-width:760px) {{ .grid2 {{ grid-template-columns:1fr; }} }}
 </style></head>
 <body><main>
-<h1>Health Report</h1><div class="stand">Stand: {stand} · aktualisiert sich täglich um 3 Uhr aus Notion</div>
+<div class="top"><h1>Health Report</h1><button class="reload" onclick="frisch()">↻ Aktualisieren</button></div><div class="stand">Stand: {stand} · aktualisiert sich täglich um 3 Uhr aus Notion</div>
 <div class="kpis">{kpis}</div>
 {body}
 </main></body></html>"""
